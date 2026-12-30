@@ -86,6 +86,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         int ambient;
         /** uniform_tiles card fill, top and bottom colour; null until sampled from the icon. */
         int[] backdrop;
+        /** This version, uniform_tiles: the icon's mark drawn large, and its plate. */
+        IconMark mark;
 
         Entry(String label, ComponentName component, Drawable banner, Drawable icon) {
             this(APP, label, component, banner, icon, null, 0);
@@ -310,13 +312,17 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 banner = bundledBanner(appBanners.get(pkg));
                 if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(ri.loadIcon(pm)) : fitted(loadBanner(pm, ri));
             }
+            // This version: a tile given its own artwork in app_banners keeps it among the icon tiles too.
+            else if (appBanners.containsKey(pkg)) banner = bundledBanner(appBanners.get(pkg));
             // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
             // banner skips loading and decoding it.
             Drawable icon = banner == null ? ri.loadIcon(pm) : null;
             if (card != null) {
                 fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
             } else {
-                fresh.add(new Entry(label, component, banner, icon));
+                Entry entry = new Entry(label, component, banner, icon);
+                if (uniformTiles && banner == null) entry.mark = IconMark.of(icon);
+                fresh.add(entry);
             }
         }
         if (hugeArt) {
@@ -512,7 +518,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             // tvOS-style tile: a large centred mark, no caption inside the card.
             View icon = v.findViewById(R.id.icon);
             FrameLayout.LayoutParams iconLp = (FrameLayout.LayoutParams) icon.getLayoutParams();
-            iconLp.width = iconLp.height = Math.round(h * ICON_SHARE);
+            iconLp.width = iconLp.height = FrameLayout.LayoutParams.MATCH_PARENT;   // IconMark is a whole tile
             iconLp.bottomMargin = 0;
             icon.setLayoutParams(iconLp);
         } else if (h < Math.round(DESIGN_H_DP * density)) {
@@ -554,11 +560,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         boolean dockKind = DockSlots.inDockRow(dockRow, singleRow, position, dockSize);
         h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
         h.inDock = dockKind;
+        showLive(h.card, e.pkg.equals(livePkg));
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
         h.name.setAlpha(focused ? 1f : restNameAlpha);
-        h.card.setScaleX(focused && animations ? focusScale() : 1f);
-        h.card.setScaleY(focused && animations ? focusScale() : 1f);
-        h.card.setTranslationY(focused && advancedEffects && !dockKind ? -4f * ctx.getResources().getDisplayMetrics().density : 0f);
+        h.card.setScaleX(focused && animations ? focusScale(dockKind) : 1f);
+        h.card.setScaleY(focused && animations ? focusScale(dockKind) : 1f);
+        // Bound again while focused (a refresh right after boot): the lift too, or the highlight sits above the tile.
+        h.card.setTranslationY(focused && animations && advancedEffects
+                ? -(dockKind ? DOCK_LIFT : 4f) * h.card.getResources().getDisplayMetrics().density : 0f);
         h.card.setTranslationZ(focused && advancedEffects ? 8f * ctx.getResources().getDisplayMetrics().density : 0f);
         h.banner.setScaleX(focused && advancedEffects ? 1.035f : 1f);
         h.banner.setScaleY(focused && advancedEffects ? 1.035f : 1f);
@@ -567,7 +576,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         h.card.setBackground(e.banner != null && e.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
         if (uniformTiles && e.banner == null) {
             if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
-            h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
+            h.card.setBackground(e.mark != null && e.mark.plate != null
+                    ? new android.graphics.drawable.BitmapDrawable(ctx.getResources(), e.mark.plate)
+                    : new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
         }
         if (e.banner != null) {
             h.icon.setImageDrawable(null);
@@ -578,7 +589,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         } else {
             h.banner.setImageDrawable(null);
             h.banner.setVisibility(View.GONE);
-            h.icon.setImageDrawable(e.icon);
+            if (e.mark != null) h.icon.setImageBitmap(e.mark.mark);
+            else h.icon.setImageDrawable(e.icon);
             h.icon.setVisibility(View.VISIBLE);
             h.label.setText(e.label);
             h.label.setVisibility(uniformTiles ? View.GONE : View.VISIBLE);
@@ -751,8 +763,28 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return e.banner != null ? e.banner : e.icon;
     }
 
-    float focusScale() {
-        return !animations ? 1f : advancedEffects ? 1.12f : 1.10f;
+    /** This version: the app whose tile wears the green dot, or null. */
+    String livePkg;
+
+    static void showLive(View card, boolean live) {
+        if (!live) {
+            card.setForeground(null);
+            return;
+        }
+        int dp = Math.round(card.getResources().getDisplayMetrics().density);
+        android.graphics.drawable.LayerDrawable corner = new android.graphics.drawable.LayerDrawable(
+                new Drawable[]{card.getContext().getDrawable(R.drawable.status_dot)});
+        corner.setLayerGravity(0, android.view.Gravity.TOP | android.view.Gravity.RIGHT);
+        corner.setLayerSize(0, 8 * dp, 8 * dp);
+        corner.setLayerInset(0, 0, 6 * dp, 6 * dp, 0);
+        card.setForeground(corner);
+    }
+
+    /** This version: the dock's magnification, its neighbours' share of it, and how far the tile rises, in dp. */
+    static final float DOCK_SCALE = 1.20f, DOCK_NEIGHBOUR_SCALE = 1.05f, DOCK_LIFT = 12f;
+
+    float focusScale(boolean inDock) {
+        return !animations ? 1f : advancedEffects ? (inDock ? DOCK_SCALE : 1.12f) : 1.10f;
     }
 
     /** A vivid colour sampled from the app's banner (or icon), cached per entry; a card's accent when it set one. */
@@ -935,7 +967,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return sat * Math.min(1f, val * 1.4f);
     }
 
-    private static int vividColor(Drawable live) {
+    static int vividColor(Drawable live) {
         if (live == null) return 0xFF444444;
         // Draw a private copy: changing the bounds of the drawable an ImageView shows would blank the tile.
         Drawable d = live.getConstantState() != null ? live.getConstantState().newDrawable().mutate() : live;
@@ -1035,7 +1067,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 view.animate().cancel();
                 banner.animate().cancel();
                 name.animate().cancel();
-                float scale = !animations ? 1f : advancedEffects ? 1.12f : 1.10f;
+                float scale = !animations ? 1f : advancedEffects ? (inDock ? DOCK_SCALE : 1.12f) : 1.10f;
+                float lift = !focused || !advancedEffects ? 0f : -(inDock ? DOCK_LIFT : 4f) * density;
                 float s = focused ? scale : 1f;
                 if (!animations) {
                     view.setScaleX(1f);
@@ -1050,7 +1083,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     // A short zoom with no hardware layer: building a layer for so short an animation costs more
                     // frames than it saves. The name just appears instead of fading.
                     view.animate().scaleX(s).scaleY(s)
-                            .translationY(focused && advancedEffects && !inDock ? -4f * density : 0f)
+                            .translationY(lift)
                             .translationZ(focused && advancedEffects ? 8f * density : 0f)
                             .setDuration(focused ? Motion.REDUCED_MS : 60)
                             .setInterpolator(new DecelerateInterpolator())
@@ -1062,7 +1095,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     if (focused) name.setTranslationY(density * 4f);
                 } else {
                     view.animate().scaleX(s).scaleY(s)
-                            .translationY(focused && advancedEffects && !inDock ? -4f * density : 0f)
+                            .translationY(lift)
                             .translationZ(focused && advancedEffects ? 8f * density : 0f)
                             .setDuration(advancedEffects ? (focused ? 220 : 170) : (focused ? 260 : 180))
                             .setInterpolator(focused && !overshoot ? new DecelerateInterpolator(1.5f)

@@ -53,6 +53,8 @@ SHIPPED = {
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.ACCESS_WIFI_STATE",
     "android.permission.ACCESS_FINE_LOCATION",
+    # This version only: ConsolePower reads whether the console on an HDMI port is on. Optional, given with pm grant.
+    "android.permission.DUMP",
     "android.permission.WRITE_SECURE_SETTINGS",
     "yandex.tv.permission.ACCESS_TV_SOURCE",
     # Hisense's Launch Management lists only apps that request it (#3304); BootListing does nothing at boot.

@@ -7,6 +7,11 @@
     </style>
 
     <!-- Frosted pill, tvOS style. -->
+    <!-- This version: laid over Home's theme, so no view plays the TV's click (SoftNav has its own). -->
+    <style name="QuietViews">
+        <item name="android:soundEffectsEnabled">false</item>
+    </style>
+
     <style name="TopButtonBase">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">42dp</item>

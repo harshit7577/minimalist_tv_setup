@@ -1,0 +1,36 @@
+# VU 55QMP batch 1: Google tracking, auto-installs, Hisense content, retail/hotel modes
+com.google.android.partnersetup
+android.autoinstalls.config.hisense.huangshan
+com.google.android.feedback
+com.google.android.tv.bugreportsender
+com.google.android.syncadapters.calendar
+com.hisense.fte
+com.hisense.storemode
+com.hisense.hotelmode
+com.demo
+# VU 55QMP batch 2: recommendations, unused extras, streaming apps not used here
+com.google.android.tvrecommendations
+com.google.android.videos
+com.google.android.play.games
+com.hisense.hibrowser
+com.sonyliv
+com.graymatrix.did
+tv.airtel.xstream.tvapp
+com.mxtech.videoplayer.television
+com.viki.android
+# VU 55QMP batch 3: Assistant, casting and mirroring, off by choice
+com.google.android.tv.assistant
+com.google.android.katniss
+com.google.android.apps.mediashell
+com.mediatek.androidbox
+com.hisense.tv.hisremotenow
+com.hisense.tv.hisremotenowserver
+# VU 55QMP batch 4: every other app outside the dock, off by choice (Play Store and USB media player kept)
+com.amazon.minitv.androidtv.app
+com.amazon.music.tv
+com.frogmind.badland
+com.crunchyroll.crunchyroid
+com.jio.media.stb.ondemand
+com.ludo.king.tv
+com.csanad.tvphoto
+org.videolan.vlc

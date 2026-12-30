@@ -1,0 +1,9 @@
+# VU 55QMP batch 4: every other app outside the dock, off by choice (Play Store and USB media player kept)
+com.amazon.minitv.androidtv.app
+com.amazon.music.tv
+com.frogmind.badland
+com.crunchyroll.crunchyroid
+com.jio.media.stb.ondemand
+com.ludo.king.tv
+com.csanad.tvphoto
+org.videolan.vlc

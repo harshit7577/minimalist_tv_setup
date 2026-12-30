@@ -1,0 +1,10 @@
+# VU 55QMP batch 2: recommendations, unused extras, streaming apps not used here
+com.google.android.tvrecommendations
+com.google.android.videos
+com.google.android.play.games
+com.hisense.hibrowser
+com.sonyliv
+com.graymatrix.did
+tv.airtel.xstream.tvapp
+com.mxtech.videoplayer.television
+com.viki.android

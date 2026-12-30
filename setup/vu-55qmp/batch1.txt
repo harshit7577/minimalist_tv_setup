@@ -1,0 +1,10 @@
+# VU 55QMP batch 1: Google tracking, auto-installs, Hisense content, retail/hotel modes
+com.google.android.partnersetup
+android.autoinstalls.config.hisense.huangshan
+com.google.android.feedback
+com.google.android.tv.bugreportsender
+com.google.android.syncadapters.calendar
+com.hisense.fte
+com.hisense.storemode
+com.hisense.hotelmode
+com.demo

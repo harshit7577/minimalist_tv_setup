@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plain game controller, for the tile that switches to a console's HDMI input (banner_console). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFE8E8EC" android:fillType="evenOdd"
+        android:pathData="M7,6.5 H17 C19.4,6.5 20.8,8 21.3,10.3 L22.4,15.4 C22.9,17.8 20.2,19.2 18.5,17.5 L16.2,15.2 H7.8 L5.5,17.5 C3.8,19.2 1.1,17.8 1.6,15.4 L2.7,10.3 C3.2,8 4.6,6.5 7,6.5 Z M7.4,8.7 V10.2 H5.9 V11.6 H7.4 V13.1 H8.8 V11.6 H10.3 V10.2 H8.8 V8.7 Z M15,11.9 A1.1,1.1 0 1 0 15,11.89 Z M17.4,9.9 A1.1,1.1 0 1 0 17.4,9.89 Z" />
+</vector>

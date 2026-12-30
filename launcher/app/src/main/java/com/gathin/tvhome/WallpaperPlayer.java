@@ -139,6 +139,11 @@ final class WallpaperPlayer {
         active = false;
     }
 
+    /** This version: the picture on screen, for the menus' frosted glass; null when there is none. */
+    Bitmap picture() {
+        return current;
+    }
+
     /** Drops the wallpaper texture when Home is hidden and Android asks the process to free memory. */
     void releaseForMemoryPressure() {
         if (current == null) return;

@@ -1,0 +1,7 @@
+# VU 55QMP batch 3: Assistant, casting and mirroring, off by choice
+com.google.android.tv.assistant
+com.google.android.katniss
+com.google.android.apps.mediashell
+com.mediatek.androidbox
+com.hisense.tv.hisremotenow
+com.hisense.tv.hisremotenowserver

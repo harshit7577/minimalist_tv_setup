@@ -56,7 +56,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
@@ -126,7 +125,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private long idleClockMs;
     /** Back on Home opens ClockActivity (config.xml, back_opens_clock). */
     private boolean backOpensClock;
-    private final Runnable showIdleClock = () -> startActivity(new Intent(this, ClockActivity.class));
+    private final Runnable showIdleClock = this::showIdleClock;
+    /** This version: the clock screensaver, played by Home's own header. */
+    private IdleClock idleClock;
+    private NowPlaying nowPlaying;
+    private TextView saverPill;
+    private PopupWindow playerPopup;
+    /** Null without a tile that switches to an HDMI input (launch_actions). */
+    private ConsolePower consolePower;
+    private String consoleInput = "";
     private String liveTvAction;
     private String liveTvInputId;
     /** The app library is on (config.xml, app_library): only then can the tile menu take an app off Home. */
@@ -343,6 +350,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private int packageSequence;
     /** The Inputs or Module cards dropdown while one is open, so onPause can close it. */
     private PopupWindow openPopup;
+    /** This version: the wallpaper blurred for the menus' glass, kept until the picture changes. */
+    private FrostedGlass.Frost frost;
     /** Reorder mode is on (top-bar button). */
     private boolean reordering;
     /** Key of the tile being carried in reorder mode, or null. */
@@ -478,6 +487,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getTheme().applyStyle(R.style.QuietViews, true);
         setContentView(R.layout.activity_main);
         density = getResources().getDisplayMetrics().density;
         // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
@@ -640,6 +650,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         libraryExcludedApps = new HashSet<>(cfg.libraryExcludedApps);
 
         grid = findViewById(R.id.grid);
+        if (cfg.homeIdleClockMinutes > 0 || cfg.backOpensClock) {
+            // What is playing, under the clock. Its box carries the fade; the pill in it comes and goes (NowPlaying).
+            FrameLayout below = new FrameLayout(this);
+            below.setAlpha(0f);
+            below.addView(saverPill = playingPill(NowPlaying.SAVER));
+            android.graphics.drawable.GradientDrawable back = new android.graphics.drawable.GradientDrawable();
+            back.setColor(0x24FFFFFF);
+            back.setStroke((int) density, 0x40FFFFFF);
+            back.setCornerRadius(99 * density);
+            saverPill.setBackground(back);
+            saverPill.setFocusable(false);
+            FrameLayout.LayoutParams belowLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            belowLp.bottomMargin = (int) (70 * density);
+            root.addView(below, belowLp);
+            idleClock = new IdleClock(root, findViewById(R.id.leftBlock),
+                    new TextView[]{greeting, findViewById(R.id.clock), findViewById(R.id.date)},
+                    new View[]{findViewById(R.id.topButtons), (View) grid.getParent(), glass, hero, ambient}, below,
+                    cfg.clockWallpaperDim, cfg.animations && !cfg.reducedMotion);
+        }
         rtlAppGrid = getResources().getBoolean(R.bool.rtl_app_grid);
         // Mirror only the app grid; the header and other locales keep their own layouts.
         // single_row: one span laid out sideways, so the same adapter, glass and dock band serve a scrolling row.
@@ -750,6 +780,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // A single row never shows the names under its tiles (the title above the row names the app), so the
             // 7dp gap and 22dp label item_app.xml keeps for them would only lift the row: sit it that much lower.
             if (singleRow && !cfg.alwaysShowNames) want += (int) (29 * density);
+            // This version: with no rows below it, the dock sits near the bottom edge like the macOS Dock. The room
+            // its tiles keep for a name is unused (the icons speak for themselves), and the next row starts off screen.
+            else if (MainActivity.this.dockRow && rowsBelowDock == 0 && !cfg.alwaysShowNames) {
+                want += (int) (38 * density);
+            }
             if (grid.getPaddingTop() != want) {
                 grid.setPadding(grid.getPaddingLeft(), want, grid.getPaddingRight(), grid.getPaddingBottom());
                 // A vertical grid parks the dock on the new padding line by scrolling (onTileFocused); a sideways
@@ -939,21 +974,44 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // Keep focus on the top bar at its ends and at the top: Android's focus finder would otherwise
         // jump to a tile far below when there is nothing in that direction.
         boolean rtlMenuBar = getResources().getBoolean(R.bool.rtl_menu_bar);
+        TextView playing = playingPill(1f);
+        playing.setId(View.generateViewId());
+        LinearLayout bar = findViewById(R.id.topButtons);
+        bar.setBaselineAligned(false);   // two lines of text beside one: line up the pills, not the words
+        bar.addView(playing, 0);
+        for (Map.Entry<String, String> action : cfg.launchActions.entrySet()) {
+            String input = LaunchActions.inputId(action.getValue());
+            if (input == null || !input.matches(".*/HW\\d+") || consolePower != null) continue;
+            consoleInput = input;
+            consolePower = new ConsolePower(this, handler, input, on -> {
+                adapter.livePkg = on ? action.getKey() : null;
+                for (int i = 0; i < grid.getChildCount(); i++) {
+                    View item = grid.getChildAt(i);
+                    boolean its = action.getKey().equals(adapter.packageAt(grid.getChildAdapterPosition(item)));
+                    View card = item.findViewById(R.id.card);
+                    if (its && card != null) AppAdapter.showLive(card, on);
+                }
+            });
+        }
+        nowPlaying = new NowPlaying(this, playing, saverPill == null ? playingPill(1f) : saverPill, this::open,
+                () -> openPlayer(playing), () -> focusTile(lastFocused));
         View.OnKeyListener pillKeys = (v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 // Back to the dock tile Up came from, not wherever the focus finder lands.
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+                SoftNav.tick(this);
                 return true;
             }
-            int firstButton = btnInputs.getVisibility() == View.VISIBLE ? R.id.btnInputs : firstTopButton().getId();
+            int firstButton = playing.getVisibility() == View.VISIBLE ? playing.getId() : btnInputs.getVisibility() == View.VISIBLE ? R.id.btnInputs : firstTopButton().getId();
             int leftButton = rtlMenuBar ? R.id.btnSettings : firstButton;
             int rightButton = rtlMenuBar ? firstButton : R.id.btnSettings;
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return v.getId() == leftButton;
             return keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == rightButton;
         };
         btnInputs.setOnKeyListener(pillKeys);
+        playing.setOnKeyListener(pillKeys);
         btnWifi.setOnKeyListener(pillKeys);
         btnVpn.setOnKeyListener(pillKeys);
         btnSettings.setOnKeyListener(pillKeys);
@@ -1102,6 +1160,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (idleClock != null) idleClock.exit();
         if (openLauncherSettingsIfAsked(intent)) return;
         if (openLibraryIfAsked(intent)) return;
         if (openInputsIfAsked(intent)) return;
@@ -1152,6 +1211,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return;
         }
         restartIdleClock();
+        nowPlaying.start();
+        if (consolePower != null) consolePower.start();
         promptsPaused = false;
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
         switch (tileRefresh.onResume(packagesChangedSinceRebuild())) {
@@ -1361,6 +1422,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         RemoteKeys.release(this);
         cancelHoldOk();
         root.removeCallbacks(showIdleClock);
+        if (idleClock != null) idleClock.reset();
+        nowPlaying.stop();
+        if (consolePower != null) consolePower.stop();
         endReorder();   // Home or another app while reordering keeps the order so far
         wallpaperPlayer.stop();
         stopAmbientAnimation();
@@ -1436,7 +1500,33 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private final ViewTreeObserver.OnGlobalFocusChangeListener glassFocusListener = (oldF, newF) -> {
         boolean onTile = newF != null && newF.getId() == R.id.card;
         if (!onTile) hideGlass();
+        swellNeighbours(onTile ? newF : null);
     };
+
+    /** This version: the dock tiles made a little larger beside the selected one. */
+    private final List<View> swollen = new ArrayList<>();
+
+    private void swellNeighbours(View focused) {
+        if (!advancedEffects || !animations || reducedMotion) return;
+        int at = focused == null ? RecyclerView.NO_POSITION : grid.getChildAdapterPosition((View) focused.getParent());
+        List<View> next = new ArrayList<>();
+        for (int side = -1; side <= 1; side += 2) {
+            if (at < 0 || at + side < 0 || !DockSlots.inDockRow(dockRow, singleRow, at, COLUMNS)
+                    || !DockSlots.inDockRow(dockRow, singleRow, at + side, COLUMNS)) continue;
+            RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(at + side);
+            View card = holder == null ? null : holder.itemView.findViewById(R.id.card);
+            if (card != null) next.add(card);
+        }
+        for (View card : swollen) if (!next.contains(card) && !card.isFocused()) scaleTile(card, 1f);
+        for (View card : next) scaleTile(card, AppAdapter.DOCK_NEIGHBOUR_SCALE);
+        swollen.clear();
+        swollen.addAll(next);
+    }
+
+    private static void scaleTile(View card, float scale) {
+        card.animate().scaleX(scale).scaleY(scale).setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+    }
 
     private void onStorageMounted() {
         if (!waitingForStorage) return;
@@ -1508,8 +1598,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // This version: the key that wakes Home from the clock is silent; the rest go by the soft tick.
+        if (SoftNav.isOk(event) && getCurrentFocus() != null && (idleClock == null || !idleClock.active())) SoftNav.tick(this);
+        return handleKey(event) || SoftNav.move(root, event);
+    }
+
+    private boolean handleKey(KeyEvent event) {
         // A real key, not onUserInteraction: that also runs when the firmware starts Live TV over Home at power-on.
         if (event.getAction() == KeyEvent.ACTION_DOWN) HomeKeyService.keyOnHome();
+        if (idleClock != null && idleClock.takes(event)) return true;
         if (homeIgnoreChannelKeys && RemoteKeys.isChannelKey(event.getKeyCode())) return true;
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window, so their
         // "hold:" entries run here too or nowhere. Only while resumed: onPause releases Home's holds, and a DOWN
@@ -1848,7 +1945,55 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         // Home screen: Back goes nowhere, unless back_opens_clock is on.
-        if (backOpensClock) startActivity(new Intent(this, ClockActivity.class));
+        if (backOpensClock) showIdleClock();
+    }
+
+    /** Two lines, with the cover at the start and the moving bars at the end (NowPlaying). */
+    private TextView playingPill(float size) {
+        TextView pill = new TextView(this, null, 0, R.style.TopButton);
+        pill.setCompoundDrawableTintList(null);
+        pill.setCompoundDrawablePadding((int) (11 * size * density));
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setIncludeFontPadding(false);
+        pill.setMaxLines(2);
+        pill.setPaddingRelative((int) (7 * size * density), 0, (int) (15 * size * density), 0);
+        pill.setTextSize(13 * size);
+        pill.setVisibility(View.GONE);
+        pill.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (int) (42 * size * density)));
+        return pill;
+    }
+
+    /** The enlarged player, hanging under the pill. */
+    private void openPlayer(View pill) {
+        SoftPanel panel = (SoftPanel) getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+        View card = getLayoutInflater().inflate(R.layout.player_card, panel, false);
+        panel.addView(card);
+        panel.onKey = this::restartIdleClock;
+        PopupWindow popup = glassPopup(panel, (int) (330 * density));
+        popup.setOnDismissListener(() -> {
+            if (openPopup == popup) openPopup = null;
+            playerPopup = null;
+            nowPlaying.closed();
+        });
+        playerPopup = popup;
+        PlayerCard player = new PlayerCard(card, nowPlaying);
+        nowPlaying.open(player, popup::dismiss);
+        dropIn(popup, panel, pill, Gravity.START);
+        player.first().requestFocus();
+    }
+
+    /** Home's own clock grows into the middle; over a dialog or a menu, the separate clock screen as before. */
+    private void showIdleClock() {
+        if (playerPopup != null) {   // left open: put it away, and start once Home has its window back
+            playerPopup.dismiss();
+            root.postDelayed(showIdleClock, 400);
+            return;
+        }
+        if (idleClock == null || !hasWindowFocus() || openPopup != null || reordering || cardPrompt != null) {
+            startActivity(new Intent(this, ClockActivity.class));
+        } else {
+            idleClock.enter();
+        }
     }
 
     // ---- glass highlight -------------------------------------------------------------------------
@@ -1901,13 +2046,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         r.set(0, 0, card.getWidth(), card.getHeight());
         root.offsetDescendantRectToMyCoords(card, r);
         float pad = 6f * density;        // matches GlassView's glow inset
-        float scale = adapter.focusScale();
+        boolean inDock = DockSlots.inDockRow(dockRow, singleRow, position, COLUMNS);
+        float scale = adapter.focusScale(inDock);
         float w = card.getWidth() * scale + 2 * pad;
         float h = card.getHeight() * scale + 2 * pad;
         float x = r.exactCenterX() - w / 2f;
-        // advanced_effects lifts a focused grid tile by 4dp and the glass follows it; dock tiles stay put (#2135).
-        boolean lifted = advancedEffects && !DockSlots.inDockRow(dockRow, singleRow, position, COLUMNS);
-        float y = r.exactCenterY() - h / 2f - (lifted ? 4f * density : 0f);
+        // advanced_effects lifts a focused tile, a dock tile the most, and the glass follows it.
+        float y = r.exactCenterY() - h / 2f - (advancedEffects ? (inDock ? AppAdapter.DOCK_LIFT : 4f) * density : 0f);
 
         ViewGroup.LayoutParams lp = glass.getLayoutParams();
         if (lp.width != (int) w || lp.height != (int) h || card.getWidth() != glassCardW) {
@@ -1978,7 +2123,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         View card = vh == null ? null : vh.itemView.findViewById(R.id.card);
         if (card == null || card.getWidth() <= 0 || !card.isFocused()) return;
         float pad = 6f * density;
-        float scale = adapter.focusScale();
+        float scale = adapter.focusScale(DockSlots.inDockRow(dockRow, singleRow, pos, COLUMNS));
         int w = (int) (card.getWidth() * scale + 2 * pad);
         int h = (int) (card.getHeight() * scale + 2 * pad);
         // The tile's rect, not only its width: the grid's top padding lands after the tile has its width, so a
@@ -2569,8 +2714,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         focusTile(target);
         // The default focus search clicks for Left/Right; Up/Down are handled here, so click for them too.
-        grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
-                ? SoundEffectConstants.NAVIGATION_UP : SoundEffectConstants.NAVIGATION_DOWN);
+        SoftNav.tick(this);
         return true;
     }
 
@@ -2661,7 +2805,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int n = bar.getChildCount();
         for (int k = 0; k < n; k++) {
             View button = bar.getChildAt(rtl ? n - 1 - k : k);
-            if (button != btnInputs && button.getVisibility() == View.VISIBLE) return button;
+            if (button != bar.getChildAt(0) && button != btnInputs && button.getVisibility() == View.VISIBLE) return button;
         }
         return findViewById(R.id.btnSettings);
     }
@@ -3478,6 +3622,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      *  throws SecurityException, which used to take Home down with it (YaOS before the manifest asked
      *  for ACCESS_TV_SOURCE). */
     private void openInput(String inputId) {
+        nowPlaying.pause();   // The console and the music do not play over each other
         // A CEC device is a child input of its HDMI port; the vendor source number belongs to the port
         // (MiTV-MFFU0). Only that lookup uses the parent: the generic path below still opens the child.
         String sourceId = inputId;
@@ -3661,6 +3806,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                         String deviceLabel = name == null || name.length() == 0 ? label : name + " \u00B7 " + label;
                         final String deviceId = device.getId();
                         int state = hdmiStateBogus && !inputsCecStateOnly ? -1 : tim.getInputState(deviceId);
+                        // This version: "connected" is also what a sleeping console gets.
+                        if (consolePower != null && Boolean.FALSE.equals(consolePower.on) && consoleInput.equals(info.getId())) state = -1;
                         View row = addInputRow(rows, popup, R.drawable.ic_input, deviceLabel, state, () -> openInput(deviceId));
                         if (connectedOnly && InputFold.folds(true, state)) fold(row, folded);
                     }
@@ -3763,6 +3910,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private PopupWindow glassPopup(View panel, int width) {
         final PopupWindow popup = new PopupWindow(panel, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));   // needed for Back to dismiss
+        frost = FrostedGlass.frost(wallpaperPlayer.picture(), frost);
+        if (frost != null) panel.setBackground(new FrostedGlass(panel, root, frost, density));
         popup.setOutsideTouchable(true);
         popup.setAnimationStyle(0);
         popup.setElevation(0f);
